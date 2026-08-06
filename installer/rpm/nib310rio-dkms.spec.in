@@ -1,0 +1,84 @@
+Name:           @PACKAGE_NAME@
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        DKMS source package for the nib310rio kernel driver
+License:        Proprietary
+URL:            https://www.ettus.com/
+BuildArch:      noarch
+Requires:       dkms
+Requires:       gcc
+Requires:       make
+Requires:       kmod
+Requires:       udev
+Source0:        %{name}-%{version}.tar.gz
+
+%description
+Installs the nib310rio kernel driver source under /usr/src and builds the
+module for the running kernel via DKMS during package install.
+
+%prep
+%setup -q
+
+%build
+
+%install
+mkdir -p %{buildroot}
+cp -a usr %{buildroot}/
+cp -a etc %{buildroot}/
+
+%post
+set -e
+
+KERNEL_RELEASE="$(uname -r)"
+HEADER_DIR="/lib/modules/${KERNEL_RELEASE}/build"
+
+if ! command -v dkms >/dev/null 2>&1; then
+    echo "Error: dkms is required to build @MODULE_NAME@." >&2
+    exit 1
+fi
+
+if ! command -v gcc >/dev/null 2>&1; then
+    echo "Error: gcc is required to build @MODULE_NAME@." >&2
+    exit 1
+fi
+
+if ! command -v make >/dev/null 2>&1; then
+    echo "Error: make is required to build @MODULE_NAME@." >&2
+    exit 1
+fi
+
+if [ ! -e "${HEADER_DIR}/Makefile" ]; then
+    echo "Error: headers for the running kernel are missing: ${HEADER_DIR}" >&2
+    echo "Install them with: dnf install kernel-devel-$(uname -r)" >&2
+    exit 1
+fi
+
+dkms add -m @MODULE_NAME@ -v @VERSION@ || true
+dkms build -m @MODULE_NAME@ -v @VERSION@ -k "${KERNEL_RELEASE}"
+dkms install -m @MODULE_NAME@ -v @VERSION@ -k "${KERNEL_RELEASE}" --force
+depmod -a "${KERNEL_RELEASE}" || true
+modprobe @MODULE_NAME@ || true
+udevadm control --reload-rules || true
+udevadm trigger || true
+echo "Kernel header installed: /usr/include/@MODULE_NAME@/@MODULE_NAME@.h"
+
+%preun
+if [ "$1" -eq 0 ]; then
+    modprobe -r @MODULE_NAME@ >/dev/null 2>&1 || true
+    if command -v dkms >/dev/null 2>&1; then
+        dkms remove -m @MODULE_NAME@ -v @VERSION@ --all >/dev/null 2>&1 || true
+    fi
+    depmod -a "$(uname -r)" >/dev/null 2>&1 || true
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger >/dev/null 2>&1 || true
+fi
+
+%files
+/usr/src/@MODULE_NAME@-@VERSION@
+/etc/udev/rules.d/99-@MODULE_NAME@.rules
+/etc/modules-load.d/@MODULE_NAME@.conf
+/usr/include/@MODULE_NAME@/@MODULE_NAME@.h
+
+%changelog
+* @RPM_CHANGELOG_DATE@ Ettus Research <uhd.maintainer@emerson.com> - @VERSION@-1
+- Initial experimental DKMS package

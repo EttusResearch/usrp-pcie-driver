@@ -1,0 +1,87 @@
+#!/bin/sh
+set -e
+
+PACKAGE_VERSION="@VERSION@"
+MODULE_NAME="@MODULE_NAME@"
+
+warn_gcc_mismatch() {
+    kernel_gcc=$(sed -nE 's/.*gcc[^0-9]*([0-9]+(\.[0-9]+)+).*/\1/p' /proc/version 2>/dev/null | head -n 1)
+    build_gcc=$(gcc -dumpfullversion -dumpversion 2>/dev/null || true)
+
+    if [ -n "$kernel_gcc" ] && [ -n "$build_gcc" ] && [ "${kernel_gcc%%.*}" != "${build_gcc%%.*}" ]; then
+        echo "Warning: running kernel was built with GCC ${kernel_gcc}, current compiler is GCC ${build_gcc}." >&2
+    fi
+}
+
+check_prereqs() {
+    kernel_release=$(uname -r)
+    header_dir="/lib/modules/${kernel_release}/build"
+
+    if ! command -v dkms >/dev/null 2>&1; then
+        echo "Error: dkms is required to build ${MODULE_NAME}." >&2
+        exit 1
+    fi
+
+    if ! command -v gcc >/dev/null 2>&1; then
+        echo "Error: gcc is required to build ${MODULE_NAME}." >&2
+        exit 1
+    fi
+
+    if ! command -v make >/dev/null 2>&1; then
+        echo "Error: make is required to build ${MODULE_NAME}." >&2
+        exit 1
+    fi
+
+    if [ ! -e "$header_dir/Makefile" ]; then
+        echo "Error: headers for the running kernel are missing: ${header_dir}" >&2
+        echo "Install them with: apt install linux-headers-$(uname -r)" >&2
+        exit 1
+    fi
+
+    warn_gcc_mismatch
+}
+
+build_module() {
+    kernel_release=$(uname -r)
+
+    dkms add -m "$MODULE_NAME" -v "$PACKAGE_VERSION" || true
+    dkms build -m "$MODULE_NAME" -v "$PACKAGE_VERSION" -k "$kernel_release"
+    dkms install -m "$MODULE_NAME" -v "$PACKAGE_VERSION" -k "$kernel_release" --force
+    depmod -a "$kernel_release"
+}
+
+load_module() {
+    if modprobe "$MODULE_NAME" 2>/dev/null; then
+        return 0
+    fi
+
+    modprobe_error=$(modprobe "$MODULE_NAME" 2>&1 || true)
+    if printf '%s' "$modprobe_error" | grep -qi 'Key was rejected by service'; then
+        echo "Warning: ${MODULE_NAME} was built and installed, but could not be loaded." >&2
+        echo "Reason: Secure Boot rejected an unsigned DKMS module." >&2
+        echo "Install can continue, but the module will stay unloaded until it is signed and its key is enrolled (MOK)." >&2
+        echo "Suggested next steps:" >&2
+        echo "  1) Generate and enroll a Machine Owner Key (MOK)." >&2
+        echo "  2) Rebuild/reinstall via DKMS so the module is signed." >&2
+        echo "  3) Load manually: modprobe ${MODULE_NAME}" >&2
+        return 0
+    fi
+
+    if [ -n "$modprobe_error" ]; then
+        echo "$modprobe_error" >&2
+    fi
+    return 0
+}
+
+case "$1" in
+    configure)
+        check_prereqs
+        build_module
+        load_module
+        udevadm control --reload-rules || true
+        udevadm trigger || true
+        echo "Kernel header installed: /usr/include/${MODULE_NAME}/${MODULE_NAME}.h"
+        ;;
+esac
+
+exit 0

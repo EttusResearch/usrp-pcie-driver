@@ -1,0 +1,11 @@
+Package: @PACKAGE_NAME@
+Version: @VERSION@
+Section: kernel
+Priority: optional
+Architecture: all
+Maintainer: Ettus Research <uhd.maintainer@emerson.com>
+Homepage: https://www.ettus.com/
+Depends: dkms, kmod, udev, gcc, make
+Description: DKMS source package for the nib310rio kernel driver
+ This package installs the nib310rio kernel driver source under /usr/src and
+ builds the driver for the running kernel via DKMS during package install.

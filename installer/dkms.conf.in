@@ -1,0 +1,8 @@
+PACKAGE_NAME="@MODULE_NAME@"
+PACKAGE_VERSION="@VERSION@"
+BUILT_MODULE_NAME[0]="@MODULE_NAME@"
+BUILT_MODULE_LOCATION[0]="kernel/"
+DEST_MODULE_LOCATION[0]="/kernel/drivers/misc/"
+AUTOINSTALL="yes"
+MAKE[0]="make -C kernel KDIR=/lib/modules/${kernelver}/build"
+CLEAN="make -C kernel KDIR=/lib/modules/${kernelver}/build clean"

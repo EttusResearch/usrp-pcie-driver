@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+PACKAGE_VERSION="@VERSION@"
+MODULE_NAME="@MODULE_NAME@"
+
+case "$1" in
+    remove|purge)
+        modprobe -r "$MODULE_NAME" >/dev/null 2>&1 || true
+
+        if command -v dkms >/dev/null 2>&1; then
+            dkms remove -m "$MODULE_NAME" -v "$PACKAGE_VERSION" --all >/dev/null 2>&1 || true
+        fi
+
+        depmod -a "$(uname -r)" >/dev/null 2>&1 || true
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+        udevadm trigger >/dev/null 2>&1 || true
+        ;;
+esac
+
+exit 0
