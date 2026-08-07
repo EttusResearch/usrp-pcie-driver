@@ -1,12 +1,13 @@
 # nib310rio DKMS `.deb` Test Guide
 
-This is a minimal test procedure for validating the `nib310rio-dkms` Debian
-package on a target Ubuntu/Debian host.
+This is a minimal test procedure for validating the `nib310rio-dkms` and
+`nib310rio-dev` Debian packages on a target Ubuntu/Debian host.
 
 ## 1. Copy Package To Test Host
 
 ```bash
 scp nib310rio-dkms_0.1.0_all.deb <user>@<host>:/tmp/
+scp nib310rio-dev_0.1.0_all.deb <user>@<host>:/tmp/
 ```
 
 ## 2. Install Prerequisites
@@ -30,11 +31,12 @@ sudo apt --fix-broken install -y
 sudo dpkg --configure -a
 ```
 
-## 3. Install Package
+## 3. Install Packages
 
 ```bash
 cd /tmp
 sudo dpkg -i nib310rio-dkms_0.1.0_all.deb
+sudo dpkg -i nib310rio-dev_0.1.0_all.deb
 ```
 
 ## 4. Validate DKMS Build/Install
@@ -221,7 +223,7 @@ Expected output:
 - `modinfo` shows a `signer:` line referencing your MOK certificate CN.
 - `lsmod` shows `nib310rio` loaded.
 
-## 6. Validate Module + Rules (Secure Boot not required)
+## 6. Validate Module + Rules + Dev Header (Secure Boot not required)
 
 ```bash
 lsmod | grep nib310rio || sudo modprobe nib310rio
@@ -233,7 +235,7 @@ test -f /usr/include/nib310rio/nib310rio.h && echo "dev header present"
 ## 7. Cleanup / Uninstall Test
 
 ```bash
-sudo dpkg --purge nib310rio-dkms
+sudo dpkg --purge nib310rio-dev nib310rio-dkms
 dkms status | grep nib310rio || echo "dkms entry removed"
 ```
 
@@ -243,5 +245,5 @@ dkms status | grep nib310rio || echo "dkms entry removed"
 - `dkms status` reports `nib310rio` installed for the current kernel.
 - Module path resolves via `modinfo -n nib310rio`.
 - Udev rule and modules-load file exist after install.
-- `/usr/include/nib310rio/nib310rio.h` is present after install and removed after purge.
+- `/usr/include/nib310rio/nib310rio.h` is present after `nib310rio-dev` install and removed after purge.
 - Package purge completes and DKMS entry is removed.

@@ -1,19 +1,21 @@
 # nib310rio installer
 
-This directory contains an experimental DKMS-based packaging flow for the
-`nib310rio` kernel driver.
+This directory contains an experimental packaging flow for the `nib310rio`
+kernel driver and its userspace development header.
 
-The generated packages install the driver source under:
+The generated packages are:
 
-- `/usr/src/nib310rio-<version>/`
+- `nib310rio-dkms`: installs driver source under `/usr/src/nib310rio-<version>/`
+  and performs DKMS module build/install at package install time.
+- `nib310rio-dev`: installs userspace development header to
+  `/usr/include/nib310rio/nib310rio.h`.
 
-At install time, the package scripts:
+At install time, `nib310rio-dkms` package scripts:
 
 - check that DKMS, `make`, and `gcc` are installed
 - verify that headers for the running kernel exist at `/lib/modules/$(uname -r)/build`
 - build and install the module for the running kernel via DKMS
 - install the udev rule and a `modules-load.d` entry
-- install the userspace dev header to `/usr/include/nib310rio/nib310rio.h`
 
 ## Prerequisites On Target Host
 
@@ -41,7 +43,7 @@ sudo apt --fix-broken install -y
 sudo dpkg --configure -a
 ```
 
-The package format is intentionally source-based, so the same package can be
+Both packages are intentionally source/header based, so the same package can be
 used on both `arm64` and `x86_64` systems.
 
 ## Layout
@@ -56,14 +58,14 @@ used on both `arm64` and `x86_64` systems.
 
 ## Usage
 
-Build a Debian package:
+Build Debian packages (`nib310rio-dkms` and `nib310rio-dev`):
 
 ```sh
 cd installer
 ./build-deb.sh
 ```
 
-Build an RPM package if `rpmbuild` is installed:
+Build RPM packages if `rpmbuild` is installed:
 
 ```sh
 cd installer
@@ -77,6 +79,16 @@ VERSION=0.2.0 ./build-deb.sh
 VERSION=0.2.0 ./build-rpm.sh
 ```
 
+Install package examples:
+
+```sh
+# Runtime driver module support
+sudo dpkg -i nib310rio-dkms_<version>_all.deb
+
+# Build-time userspace header for software that depends on nib310rio.h
+sudo dpkg -i nib310rio-dev_<version>_all.deb
+```
+
 Clean generated build artifacts:
 
 ```sh
@@ -86,7 +98,8 @@ cd installer
 
 ## Notes
 
-- The package does not bundle kernel headers. The target system must provide
+- The `nib310rio-dkms` package does not bundle kernel headers. The target
+  system must provide
   headers for the running kernel.
 - Exact compiler patch-version matching is not enforced. The install scripts
   only require a working `gcc`. The Debian `postinst` warns on a compiler

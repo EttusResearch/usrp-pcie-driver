@@ -80,7 +80,6 @@ case "$1" in
         load_module
         udevadm control --reload-rules || true
         udevadm trigger || true
-        echo "Kernel header installed: /usr/include/${MODULE_NAME}/${MODULE_NAME}.h"
         ;;
 esac
 

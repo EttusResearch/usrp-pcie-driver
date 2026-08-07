@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        echo "Installed development header: /usr/include/@MODULE_NAME@/@MODULE_NAME@.h"
+        ;;
+esac
+
+exit 0

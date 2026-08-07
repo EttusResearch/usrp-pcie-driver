@@ -7,24 +7,35 @@ source "${SCRIPT_DIR}/common.sh"
 warn_missing_tool dpkg-deb
 
 BUILD_ROOT="${OUTPUT_DIR}/deb"
-PKG_ROOT="${BUILD_ROOT}/pkgroot"
-DEBIAN_DIR="${PKG_ROOT}/DEBIAN"
-PACKAGE_FILE="${BUILD_ROOT}/${PACKAGE_NAME}_${PACKAGE_VERSION}_all.deb"
+DKMS_PKG_ROOT="${BUILD_ROOT}/pkgroot-${DKMS_PACKAGE_NAME}"
+DKMS_DEBIAN_DIR="${DKMS_PKG_ROOT}/DEBIAN"
+DKMS_PACKAGE_FILE="${BUILD_ROOT}/${DKMS_PACKAGE_NAME}_${PACKAGE_VERSION}_all.deb"
+
+DEV_PKG_ROOT="${BUILD_ROOT}/pkgroot-${DEV_PACKAGE_NAME}"
+DEV_DEBIAN_DIR="${DEV_PKG_ROOT}/DEBIAN"
+DEV_PACKAGE_FILE="${BUILD_ROOT}/${DEV_PACKAGE_NAME}_${PACKAGE_VERSION}_all.deb"
 
 rm -rf "${BUILD_ROOT}"
-mkdir -p "${DEBIAN_DIR}"
+mkdir -p "${DKMS_DEBIAN_DIR}" "${DEV_DEBIAN_DIR}"
 
-prepare_usr_src_tree "${PKG_ROOT}"
-copy_udev_rule "${PKG_ROOT}"
-write_modules_load_file "${PKG_ROOT}"
-install_dev_header "${PKG_ROOT}"
+prepare_usr_src_tree "${DKMS_PKG_ROOT}"
+copy_udev_rule "${DKMS_PKG_ROOT}"
+write_modules_load_file "${DKMS_PKG_ROOT}"
 
-render_template "${SCRIPT_DIR}/debian/control.in" "${DEBIAN_DIR}/control"
-render_template "${SCRIPT_DIR}/debian/postinst.in" "${DEBIAN_DIR}/postinst"
-render_template "${SCRIPT_DIR}/debian/prerm.in" "${DEBIAN_DIR}/prerm"
+render_template "${SCRIPT_DIR}/debian/control.in" "${DKMS_DEBIAN_DIR}/control" "${DKMS_PACKAGE_NAME}"
+render_template "${SCRIPT_DIR}/debian/postinst.in" "${DKMS_DEBIAN_DIR}/postinst" "${DKMS_PACKAGE_NAME}"
+render_template "${SCRIPT_DIR}/debian/prerm.in" "${DKMS_DEBIAN_DIR}/prerm" "${DKMS_PACKAGE_NAME}"
 
-chmod 0755 "${DEBIAN_DIR}/postinst" "${DEBIAN_DIR}/prerm"
+chmod 0755 "${DKMS_DEBIAN_DIR}/postinst" "${DKMS_DEBIAN_DIR}/prerm"
 
-dpkg-deb --root-owner-group --build "${PKG_ROOT}" "${PACKAGE_FILE}"
+install_dev_header "${DEV_PKG_ROOT}"
+render_template "${SCRIPT_DIR}/debian/control-dev.in" "${DEV_DEBIAN_DIR}/control" "${DEV_PACKAGE_NAME}"
+render_template "${SCRIPT_DIR}/debian/postinst-dev.in" "${DEV_DEBIAN_DIR}/postinst" "${DEV_PACKAGE_NAME}"
 
-echo "Built Debian package: ${PACKAGE_FILE}"
+chmod 0755 "${DEV_DEBIAN_DIR}/postinst"
+
+dpkg-deb --root-owner-group --build "${DKMS_PKG_ROOT}" "${DKMS_PACKAGE_FILE}"
+dpkg-deb --root-owner-group --build "${DEV_PKG_ROOT}" "${DEV_PACKAGE_FILE}"
+
+echo "Built Debian package: ${DKMS_PACKAGE_FILE}"
+echo "Built Debian package: ${DEV_PACKAGE_FILE}"

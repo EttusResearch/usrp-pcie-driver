@@ -7,7 +7,8 @@ KERNEL_DIR="${PROJECT_ROOT}/kernel"
 RULES_FILE="${PROJECT_ROOT}/scripts/99-nib310rio.rules"
 
 MODULE_NAME="nib310rio"
-PACKAGE_NAME="nib310rio-dkms"
+DKMS_PACKAGE_NAME="nib310rio-dkms"
+DEV_PACKAGE_NAME="nib310rio-dev"
 PACKAGE_VERSION="${VERSION:-0.1.0}"
 RPM_CHANGELOG_DATE="$(LC_ALL=C date '+%a %b %d %Y')"
 
@@ -20,13 +21,14 @@ escape_sed_replacement() {
 render_template() {
     local template="$1"
     local destination="$2"
+    local package_name="${3:-${DKMS_PACKAGE_NAME}}"
     local module_name_escaped
     local package_name_escaped
     local package_version_escaped
     local rpm_changelog_date_escaped
 
     module_name_escaped="$(escape_sed_replacement "${MODULE_NAME}")"
-    package_name_escaped="$(escape_sed_replacement "${PACKAGE_NAME}")"
+    package_name_escaped="$(escape_sed_replacement "${package_name}")"
     package_version_escaped="$(escape_sed_replacement "${PACKAGE_VERSION}")"
     rpm_changelog_date_escaped="$(escape_sed_replacement "${RPM_CHANGELOG_DATE}")"
 

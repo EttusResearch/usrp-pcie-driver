@@ -60,7 +60,6 @@ depmod -a "${KERNEL_RELEASE}" || true
 modprobe @MODULE_NAME@ || true
 udevadm control --reload-rules || true
 udevadm trigger || true
-echo "Kernel header installed: /usr/include/@MODULE_NAME@/@MODULE_NAME@.h"
 
 %preun
 if [ "$1" -eq 0 ]; then
@@ -77,7 +76,6 @@ fi
 /usr/src/@MODULE_NAME@-@VERSION@
 /etc/udev/rules.d/99-@MODULE_NAME@.rules
 /etc/modules-load.d/@MODULE_NAME@.conf
-/usr/include/@MODULE_NAME@/@MODULE_NAME@.h
 
 %changelog
 * @RPM_CHANGELOG_DATE@ Ettus Research <uhd.maintainer@emerson.com> - @VERSION@-1

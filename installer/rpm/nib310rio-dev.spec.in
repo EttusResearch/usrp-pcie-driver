@@ -1,0 +1,30 @@
+Name:           @PACKAGE_NAME@
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Development header package for nib310rio userspace builds
+License:        Proprietary
+URL:            https://www.ettus.com/
+BuildArch:      noarch
+Source0:        %{name}-%{version}.tar.gz
+
+%description
+Installs the nib310rio userspace header required by host-side software builds.
+
+%prep
+%setup -q
+
+%build
+
+%install
+mkdir -p %{buildroot}
+cp -a usr %{buildroot}/
+
+%post
+echo "Installed development header: /usr/include/@MODULE_NAME@/@MODULE_NAME@.h"
+
+%files
+/usr/include/@MODULE_NAME@/@MODULE_NAME@.h
+
+%changelog
+* @RPM_CHANGELOG_DATE@ Ettus Research <uhd.maintainer@emerson.com> - @VERSION@-1
+- Initial development header package

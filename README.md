@@ -28,14 +28,19 @@ make clean  # Clean module build artifacts
 
 ## `installer/`
 
-Contains packaging infrastructure for source-based DKMS delivery.
+Contains packaging infrastructure for source-based DKMS delivery and a
+separate development header package.
 
-- `build-deb.sh`: Build a Debian package
-- `build-rpm.sh`: Build an RPM package (when `rpmbuild` is available)
+- `build-deb.sh`: Build Debian packages (`nib310rio-dkms` and `nib310rio-dev`)
+- `build-rpm.sh`: Build RPM packages (`nib310rio-dkms` and `nib310rio-dev`)
 - `clean.sh`: Remove packaging/build artifacts
 
-Installed packages place the driver source under `/usr/src/nib310rio-<version>/`
-and install the userspace dev header to `/usr/include/nib310rio/nib310rio.h`.
+Installed packages are split by responsibility:
+
+- `nib310rio-dkms`: Places driver source under `/usr/src/nib310rio-<version>/`
+  and manages DKMS module build/install.
+- `nib310rio-dev`: Installs userspace header
+  `/usr/include/nib310rio/nib310rio.h`.
 
 See `installer/README.md` for packaging details.
 
