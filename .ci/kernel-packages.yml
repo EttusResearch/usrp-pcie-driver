@@ -1,0 +1,176 @@
+trigger:
+  batch: true
+  branches:
+    include:
+      - master
+      - main
+  tags:
+    include:
+      - v*
+  paths:
+    include:
+      - installer
+      - kernel
+      - scripts
+      - .ci/kernel-packages.yml
+
+pr:
+  branches:
+    include:
+      - master
+      - main
+  paths:
+    include:
+      - installer
+      - kernel
+      - scripts
+      - .ci/kernel-packages.yml
+
+parameters:
+  - name: package_version
+    displayName: Package version override
+    type: string
+    default: "auto"
+
+stages:
+  - stage: build_packages
+    displayName: Build nib310rio packages
+    jobs:
+      - job: build_deb
+        displayName: Build Debian packages
+        pool:
+          name: Drivers-NIBuildFarm-RFMIBUILD
+          demands:
+            - Agent.OS -equals Linux
+        steps:
+          - checkout: self
+            clean: true
+
+          - script: |
+              VERSION_OVERRIDE='${{ parameters.package_version }}'
+              VERSION_VALUE=""
+              if [[ "$VERSION_OVERRIDE" != "auto" && -n "$VERSION_OVERRIDE" ]]; then
+                VERSION_VALUE="$VERSION_OVERRIDE"
+              elif [[ "$(Build.SourceBranch)" == refs/tags/v* ]]; then
+                VERSION_VALUE="$(Build.SourceBranchName)"
+                VERSION_VALUE="${VERSION_VALUE#v}"
+              fi
+
+              echo "Resolved package version: ${VERSION_VALUE:-default from installer/common.sh}"
+              echo "##vso[task.setvariable variable=resolvedPackageVersion]$VERSION_VALUE"
+            displayName: Resolve package version
+
+          - script: |
+              cd $(Build.SourcesDirectory)/installer
+              ./clean.sh
+              if [[ -n "$(resolvedPackageVersion)" ]]; then
+                VERSION="$(resolvedPackageVersion)" ./build-deb.sh
+              else
+                ./build-deb.sh
+              fi
+            displayName: Build deb packages
+
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '$(Build.SourcesDirectory)/installer/out/deb'
+              artifactName: 'nib310rio-deb-packages'
+            displayName: Publish deb artifacts
+
+      - job: build_rpm
+        displayName: Build RPM packages
+        pool:
+          name: Drivers-NIBuildFarm-RFMIBUILD
+          demands:
+            - Agent.OS -equals Linux
+        steps:
+          - checkout: self
+            clean: true
+
+          - script: |
+              set -euo pipefail
+
+              if command -v rpmbuild >/dev/null 2>&1; then
+                echo "rpmbuild already available on agent"
+                exit 0
+              fi
+
+              if command -v apt-get >/dev/null 2>&1; then
+                sudo apt-get update
+                sudo apt-get install -y rpm
+              elif command -v dnf >/dev/null 2>&1; then
+                sudo dnf install -y rpm-build tar findutils
+              elif command -v yum >/dev/null 2>&1; then
+                sudo yum install -y rpm-build tar findutils
+              elif command -v zypper >/dev/null 2>&1; then
+                sudo zypper --non-interactive install rpm-build tar findutils
+              else
+                echo "No supported package manager found to install rpmbuild"
+                exit 1
+              fi
+
+              command -v rpmbuild >/dev/null 2>&1
+            displayName: Install RPM build dependencies
+
+          - script: |
+              VERSION_OVERRIDE='${{ parameters.package_version }}'
+              VERSION_VALUE=""
+              if [[ "$VERSION_OVERRIDE" != "auto" && -n "$VERSION_OVERRIDE" ]]; then
+                VERSION_VALUE="$VERSION_OVERRIDE"
+              elif [[ "$(Build.SourceBranch)" == refs/tags/v* ]]; then
+                VERSION_VALUE="$(Build.SourceBranchName)"
+                VERSION_VALUE="${VERSION_VALUE#v}"
+              fi
+
+              echo "Resolved package version: ${VERSION_VALUE:-default from installer/common.sh}"
+              echo "##vso[task.setvariable variable=resolvedPackageVersion]$VERSION_VALUE"
+            displayName: Resolve package version
+
+          - script: |
+              cd $(Build.SourcesDirectory)/installer
+              ./clean.sh
+              if [[ -n "$(resolvedPackageVersion)" ]]; then
+                VERSION="$(resolvedPackageVersion)" ./build-rpm.sh
+              else
+                ./build-rpm.sh
+              fi
+            displayName: Build rpm packages
+
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '$(Build.SourcesDirectory)/installer/out/rpm/rpmbuild'
+              artifactName: 'nib310rio-rpm-packages'
+            displayName: Publish rpm artifacts
+
+  - stage: publish_release_bundle
+    displayName: Publish release bundle
+    dependsOn: build_packages
+    condition: and(succeeded(), startsWith(variables['Build.SourceBranch'], 'refs/tags/v'))
+    jobs:
+      - job: package_release_assets
+        displayName: Package release assets
+        pool:
+          name: Drivers-NIBuildFarm-RFMIBUILD
+          demands:
+            - Agent.OS -equals Linux
+        steps:
+          - download: current
+            artifact: nib310rio-deb-packages
+          - download: current
+            artifact: nib310rio-rpm-packages
+
+          - script: |
+              mkdir -p $(Build.ArtifactStagingDirectory)/release-assets
+              cp -r $(Pipeline.Workspace)/nib310rio-deb-packages/* $(Build.ArtifactStagingDirectory)/release-assets/
+              cp -r $(Pipeline.Workspace)/nib310rio-rpm-packages/* $(Build.ArtifactStagingDirectory)/release-assets/
+              cd $(Build.ArtifactStagingDirectory)/release-assets
+              tmp_checksums_file="$(mktemp)"
+              find . -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | \
+                xargs -0 sha256sum > "${tmp_checksums_file}"
+              mv "${tmp_checksums_file}" SHA256SUMS.txt
+            displayName: Create release asset bundle and checksums
+
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/release-assets'
+              artifactName: 'nib310rio-release-assets'
+            displayName: Publish release bundle

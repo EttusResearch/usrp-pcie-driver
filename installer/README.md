@@ -96,6 +96,87 @@ cd installer
 ./clean.sh
 ```
 
+## CI Pipeline
+
+Azure pipeline [.ci/kernel-packages.yml](../.ci/kernel-packages.yml)
+builds both package types:
+
+- `nib310rio-dkms` (`.deb` and `.rpm`)
+- `nib310rio-dev` (`.deb` and `.rpm`)
+
+Behavior:
+
+- On pull requests and branch pushes, artifacts are built and uploaded as
+  pipeline artifacts.
+- On tags matching `v*`, a release bundle artifact is published with checksums.
+
+## Release Playbook
+
+Use this procedure to publish release assets for both `nib310rio-dkms` and
+`nib310rio-dev`.
+
+### 1. Prepare release commit
+
+1. Ensure package content and docs are complete.
+2. Ensure local package builds pass:
+
+```sh
+cd installer
+./clean.sh
+VERSION=<X.Y.Z> ./build-deb.sh
+VERSION=<X.Y.Z> ./build-rpm.sh
+```
+
+### 2. Create and push release tag
+
+Create an annotated tag that matches `v*` so the publish stage runs.
+
+```sh
+git tag -a v<X.Y.Z> -m "nib310rio packages v<X.Y.Z>"
+git push origin v<X.Y.Z>
+```
+
+### 3. Monitor pipeline
+
+1. Open Azure Pipelines and run `.ci/kernel-packages.yml`.
+2. Verify `build_deb` and `build_rpm` complete successfully.
+3. Verify `publish_release_bundle` runs (tag builds only).
+
+### 4. Verify release assets
+
+In pipeline artifacts for `v<X.Y.Z>`, confirm these artifacts exist:
+
+- `nib310rio-deb-packages`
+- `nib310rio-rpm-packages`
+- `nib310rio-release-assets`
+
+Within the release bundle, confirm these assets exist:
+
+- `nib310rio-dkms_<X.Y.Z>_all.deb`
+- `nib310rio-dev_<X.Y.Z>_all.deb`
+- `nib310rio-dkms-<X.Y.Z>-1.noarch.rpm`
+- `nib310rio-dev-<X.Y.Z>-1.noarch.rpm`
+- Source RPMs (`*.src.rpm`)
+- Rendered specs (`*.spec`) and source tarballs (`*.tar.gz`)
+- `SHA256SUMS.txt` in `nib310rio-release-assets`
+
+Validate checksums after download:
+
+```sh
+sha256sum -c SHA256SUMS.txt
+```
+
+### 5. Manual build-only runs (no release bundle)
+
+For pre-release validation, run the pipeline manually:
+
+1. Queue `.ci/kernel-packages.yml` from Azure Pipelines.
+2. Leave `package_version` as `auto` to derive the version automatically, or
+   set it explicitly (for example `0.2.0-rc1`).
+3. Download `nib310rio-deb-packages` and `nib310rio-rpm-packages` artifacts.
+
+Manual runs without a `v*` tag will not publish `nib310rio-release-assets`.
+
 ## Notes
 
 - The `nib310rio-dkms` package does not bundle kernel headers. The target
