@@ -20,6 +20,7 @@ https://github.com/EttusResearch/meta-ettus/blob/kirkstone/meta-ettus-bsp/recipe
 #include <linux/dma-mapping.h>
 #include <linux/iopoll.h>
 #include <linux/interrupt.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/pagemap.h>
 #include <linux/pci.h>
@@ -39,11 +40,17 @@ struct nib310rio_fifo;
 
 // Registers to access the DMA Comm Ifc.
 #define LVFPGA_DMA_CR (0x0)
+#define LVFPGA_DMA_SR (0x4)
 #define LVFPGA_DMA_GRANT (0x8)
 
+#define LVFPGA_DMA_FLUSH_TIMEOUT_MS (2000)
+#define LVFPGA_DMA_FLUSH_POLL_INTERVAL_US (1000)
+
 #define LVFPGA_DMA_CR_ENABLE BIT(1)
-#define LVFPGA_DMA_CR_DISABLE BIT(2)
+#define LVFPGA_DMA_CR_DISABLE_W_FLUSH BIT(3)
 #define LVFPGA_DMA_CR_CLEAR BIT(4)
+
+#define LVFPGA_DMA_SR_DISABLE BIT(1)
 
 #define FIXED_LOGIC_DMA_COMM_IFC_BAR_OFFSET 0x70000
 #define FIXED_LOGIC_DMA_COMM_IFC_STREAM0_OFFSET 0xF800
@@ -262,29 +269,32 @@ struct nib310rio_irq_ctx {
  *
  * @dma:		InChWORM DMA channel for this FIFO
  *
- * @name:		name of fifo from device tree
- * @channel:		channel number
- * @regs:		registers for this fifo
+ * @name:		        name of fifo from device tree
+ * @channel:	        channel number
+ * @regs:		        registers for this fifo
  * @log2_element_size:	log2(element size in bytes)
- * @host_to_target:	true if transfer go to the device
+ * @host_to_target:	    true if transfer go to the device
  *
  * @is_open:		whether the fifo has been opened
  * @is_running:		whether the fifo is running
+ * @is_stopping:    whether the fifo is waiting for hardware to stop
+ * @stop_pending:	whether a stop request remains incomplete
+ * @is_removing:	whether the fifo has been forcibly torn down
  *
- * @num_elements:	number of elements in whole buffer
+ * @num_elements:	    number of elements in whole buffer
  * @elements_granted:	elemented granted to hw
- * @elements_txed:	elements txed by hw
+ * @elements_txed:	    elements txed by hw
  * @elements_acquired:	elements acquired by host
  *
  * @direction:		direction of the transfer
  *
- * @dma_buf:		dma buf for the transfer
+ * @dma_buf:	dma buf for the transfer
  * @attach:		attachment of dma buf
  * @table:		sgt for dma buf
  * @abort:		true if polling should be stopped
  *
  * @wait_for_elements:	function to wait for elements
- * @max_poll:		max time to poll for elements, in ms
+ * @max_poll:		    max time to poll for elements, in ms
  */
 struct nib310rio_fifo {
 	struct mutex lock;
@@ -302,6 +312,9 @@ struct nib310rio_fifo {
 
 	bool is_open;
 	bool is_running;
+	bool is_stopping;
+	bool stop_pending;
+	bool is_removing;
 
 	uint64_t num_elements;
 	uint64_t elements_granted;
@@ -685,9 +698,8 @@ static int inch_dma_stop(struct inch_dma *dma)
 {
 	int err;
 
-	err = mutex_lock_interruptible(&dma->lock);
-	if (err)
-		return err;
+	/* Not interruptible: a signal here would leave the channel armed. */
+	mutex_lock(&dma->lock);
 
 	if (dma->direction == DMA_TO_DEVICE)
 		writel(INCH_DMA_OR_STOP, dma->regs + INCH_DMA_OR);
@@ -760,11 +772,10 @@ static bool inch_dma_is_configured(struct inch_dma *dma)
 
 static int inch_dma_unconfigure(struct inch_dma *dma)
 {
-	int i, err;
+	int i, err = 0;
 
-	err = mutex_lock_interruptible(&dma->lock);
-	if (err)
-		return err;
+	/* Not interruptible: a signal here would strand the attached dma_buf. */
+	mutex_lock(&dma->lock);
 
 	if (!__inch_dma_is_configured(dma)) {
 		err = -EALREADY;
@@ -1339,6 +1350,15 @@ static void __fifo_grant_elements(struct nib310rio_fifo *fifo, uint64_t cnt)
 	fifo->elements_granted += cnt;
 }
 
+/* Regrant RX elements because software no longer consumes them during stop. */
+static void __fifo_recycle_rx_elements(struct nib310rio_fifo *fifo)
+{
+	uint64_t available;
+	available = __fifo_get_elements_available(fifo, true);
+	if (available)
+		__fifo_grant_elements(fifo, available);
+}
+
 static bool __fifo_has_buffer(struct nib310rio_fifo *fifo)
 {
 	return inch_dma_is_configured(&fifo->dma) && fifo->dma_buf;
@@ -1362,6 +1382,11 @@ static int nib310rio_fifo_acquire_elements(struct nib310rio_fifo *fifo,
 	err = mutex_lock_interruptible(&fifo->lock);
 	if (err)
 		return err;
+
+	if (fifo->is_stopping || fifo->stop_pending) {
+		err = -EBUSY;
+		goto out;
+	}
 
 	if (!__fifo_is_running(fifo)) {
 		err = -EINVAL;
@@ -1413,6 +1438,11 @@ static int nib310rio_fifo_release_elements(struct nib310rio_fifo *fifo,
 	if (err)
 		return err;
 
+	if (fifo->is_stopping || fifo->stop_pending) {
+		err = -EBUSY;
+		goto err;
+	}
+
 	if (!__fifo_is_running(fifo)) {
 		err = -EINVAL;
 		goto err;
@@ -1435,12 +1465,45 @@ err:
 	return err;
 }
 
+/* Recycle RX elements until the FPGA reports that the flush is complete. */
+static int __fifo_wait_for_disable(struct nib310rio_fifo *fifo)
+{
+	uint32_t dma_control_sr;
+
+	ktime_t deadline =
+		ktime_add_ms(ktime_get(), LVFPGA_DMA_FLUSH_TIMEOUT_MS);
+
+	for (;;) {
+		__fifo_recycle_rx_elements(fifo);
+		dma_control_sr = readl(fifo->regs + LVFPGA_DMA_SR);
+
+		if (dma_control_sr & LVFPGA_DMA_SR_DISABLE)
+			return 0;
+
+		if (ktime_compare(ktime_get(), deadline) >= 0)
+			return -ETIMEDOUT;
+
+		/* Let other operations observe is_stopping and fail promptly. */
+		mutex_unlock(&fifo->lock);
+		usleep_range(LVFPGA_DMA_FLUSH_POLL_INTERVAL_US,
+			     LVFPGA_DMA_FLUSH_POLL_INTERVAL_US * 2);
+		mutex_lock(&fifo->lock);
+
+		/* Removal may have torn the FIFO down and unmapped its regs. */
+		if (fifo->is_removing)
+			return -ENODEV;
+	}
+}
+
 static int __fifo_start(struct nib310rio_fifo *fifo)
 {
 	int err;
 
 	if (!__fifo_has_buffer(fifo))
 		return -ENOTCONN;
+
+	if (fifo->is_stopping || fifo->stop_pending)
+		return -EBUSY;
 
 	if (__fifo_is_running(fifo))
 		return -EALREADY;
@@ -1486,11 +1549,34 @@ static int __fifo_stop(struct nib310rio_fifo *fifo)
 	if (!__fifo_has_buffer(fifo))
 		return -ENOTCONN;
 
-	if (!__fifo_is_running(fifo))
+	if (!__fifo_is_running(fifo) || fifo->is_stopping)
 		return -EALREADY;
 
-	if (!fifo->host_to_target)
-		writel(LVFPGA_DMA_CR_DISABLE, fifo->regs + LVFPGA_DMA_CR);
+	if (!fifo->host_to_target) {
+		if (!fifo->stop_pending) {
+			/*
+			 * RX elements acquired by a process may be abandoned
+			 * when it exits. Recycle them before flushing so the
+			 * FPGA can drain pending data while the DMA buffer
+			 * remains mapped.
+			 */
+			fifo->elements_acquired = 0;
+			__fifo_recycle_rx_elements(fifo);
+			writel(LVFPGA_DMA_CR_DISABLE_W_FLUSH,
+			       fifo->regs + LVFPGA_DMA_CR);
+			fifo->stop_pending = true;
+		}
+
+		fifo->is_stopping = true;
+		err = __fifo_wait_for_disable(fifo);
+		fifo->is_stopping = false;
+		if (err) {
+			dev_warn(&fifo->dev,
+				 "FIFO disable with flush failed (err=%d)\n",
+				 err);
+			return err;
+		}
+	}
 
 	err = inch_dma_stop(&fifo->dma);
 
@@ -1501,6 +1587,7 @@ static int __fifo_stop(struct nib310rio_fifo *fifo)
 		return err;
 
 	fifo->is_running = 0;
+	fifo->stop_pending = false;
 
 	return 0;
 }
@@ -1665,6 +1752,39 @@ static const struct attribute_group fifo_group = {
 
 static const struct attribute_group *fifo_groups[] = { &fifo_group, NULL };
 
+static int __fifo_detach_buf(struct nib310rio_fifo *fifo)
+{
+	int err;
+
+	if (__fifo_is_running(fifo))
+		return -EBUSY;
+
+	err = inch_dma_unconfigure(&fifo->dma);
+	/* An already-unconfigured channel must not strand the dma_buf reference. */
+	if (err && err != -EALREADY)
+		goto err;
+	err = 0;
+
+	if (fifo->table) {
+		dma_buf_unmap_attachment(fifo->attach, fifo->table,
+					 fifo->direction);
+		fifo->table = NULL;
+	}
+
+	if (fifo->attach) {
+		dma_buf_detach(fifo->dma_buf, fifo->attach);
+		fifo->attach = NULL;
+	}
+
+	if (fifo->dma_buf) {
+		dma_buf_put(fifo->dma_buf);
+		fifo->dma_buf = NULL;
+	}
+
+err:
+	return err;
+}
+
 static int nib310rio_fifo_open(struct inode *inode, struct file *filp)
 {
 	struct nib310rio_fifo *fifo;
@@ -1676,8 +1796,17 @@ static int nib310rio_fifo_open(struct inode *inode, struct file *filp)
 	if (err)
 		return err;
 
-	if (fifo->is_open)
+	if (fifo->is_open || fifo->is_stopping)
 		err = -EBUSY;
+	else if (__fifo_has_buffer(fifo)) {
+		/* Retry cleanup from a previous close before accepting a new session. */
+		if (__fifo_is_running(fifo))
+			err = __fifo_stop(fifo);
+		if (!err)
+			err = __fifo_detach_buf(fifo);
+	}
+	if (!err)
+		fifo->is_open = true;
 
 	mutex_unlock(&fifo->lock);
 
@@ -1749,34 +1878,6 @@ err:
 	return err;
 }
 
-static int __fifo_detach_buf(struct nib310rio_fifo *fifo)
-{
-	int err;
-
-	err = inch_dma_unconfigure(&fifo->dma);
-	if (err)
-		goto err;
-
-	if (fifo->table) {
-		dma_buf_unmap_attachment(fifo->attach, fifo->table,
-					 fifo->direction);
-		fifo->table = NULL;
-	}
-
-	if (fifo->attach) {
-		dma_buf_detach(fifo->dma_buf, fifo->attach);
-		fifo->attach = NULL;
-	}
-
-	if (fifo->dma_buf) {
-		dma_buf_put(fifo->dma_buf);
-		fifo->dma_buf = NULL;
-	}
-
-err:
-	return err;
-}
-
 static int nib310rio_fifo_ioctl_set_buf(struct nib310rio_fifo *fifo,
 					void __user *argp)
 {
@@ -1787,8 +1888,12 @@ static int nib310rio_fifo_ioctl_set_buf(struct nib310rio_fifo *fifo,
 		return -EFAULT;
 
 	err = mutex_lock_interruptible(&fifo->lock);
+	if (err)
+		return err;
 
-	if (buf_info.fd)
+	if (fifo->is_stopping || fifo->stop_pending)
+		err = -EBUSY;
+	else if (buf_info.fd)
 		err = __fifo_attach_buf(fifo, buf_info.fd);
 	else
 		err = __fifo_detach_buf(fifo);
@@ -1844,6 +1949,11 @@ static int nib310rio_fifo_ioctl_get_available(struct nib310rio_fifo *fifo,
 	if (err)
 		return err;
 
+	if (fifo->is_stopping || fifo->stop_pending) {
+		mutex_unlock(&fifo->lock);
+		return -EBUSY;
+	}
+
 	available = __fifo_get_elements_available(fifo, true);
 	mutex_unlock(&fifo->lock);
 
@@ -1894,19 +2004,24 @@ static long nib310rio_fifo_ioctl(struct file *filp, unsigned int cmd,
 static int nib310rio_fifo_release(struct inode *inode, struct file *filp)
 {
 	struct nib310rio_fifo *fifo = filp->private_data;
-	int err;
+	int err = 0;
 
 	mutex_lock(&fifo->lock);
 
 	if (__fifo_is_running(fifo)) {
 		err = __fifo_stop(fifo);
 		if (err)
-			dev_err(&fifo->dev, "stop failed\n");
+			dev_err(&fifo->dev,
+				"stop failed; retaining DMA buffer for recovery\n");
 	}
 
-	if (__fifo_has_buffer(fifo)) {
-		if (fifo->table)
-			__fifo_detach_buf(fifo);
+	if (!err && __fifo_has_buffer(fifo)) {
+		if (fifo->table) {
+			err = __fifo_detach_buf(fifo);
+			if (err)
+				dev_err(&fifo->dev,
+					"DMA buffer detach failed; retaining mapping\n");
+		}
 	}
 
 	fifo->is_open = false;
@@ -2048,8 +2163,43 @@ err:
 	return err;
 }
 
+/*
+ * If the device is being removed from the system, the driver needs to make sure any dma buffers
+ * are properly detached, so that memory does not leak on removal. __fifo_detach_buf fails to
+ * properly detach when the FIFO is still running, so try to properly stop the FIFO first, then
+ * set is_running to false, so that the buffer detach can proceed and not leak memory in an 
+ * unrecoverable way.
+ */
+static void __fifo_force_teardown(struct nib310rio_fifo *fifo)
+{
+	int err;
+
+	/* Observed by a concurrent flush wait once it reacquires the lock. */
+	fifo->is_removing = true;
+
+	if (__fifo_is_running(fifo)) {
+		writel(0, fifo->regs + LVFPGA_DMA_CR);
+		inch_dma_stop(&fifo->dma);
+		fifo->is_running = false;
+	}
+
+	fifo->is_stopping = false;
+	fifo->stop_pending = false;
+
+	if (fifo->dma_buf) {
+		err = __fifo_detach_buf(fifo);
+		if (err)
+			dev_err(&fifo->dev,
+				"forced DMA buffer detach failed: %d\n", err);
+	}
+}
+
 static void nib310rio_fifo_remove(struct nib310rio_fifo *fifo)
 {
+	mutex_lock(&fifo->lock);
+	__fifo_force_teardown(fifo);
+	mutex_unlock(&fifo->lock);
+
 	ida_free(&dev_minors, MINOR(fifo->dev.devt));
 	cdev_device_del(&fifo->cdev, &fifo->dev);
 	put_device(&fifo->dev);
