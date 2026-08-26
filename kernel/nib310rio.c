@@ -1505,6 +1505,9 @@ static int __fifo_start(struct nib310rio_fifo *fifo)
 	if (fifo->is_stopping || fifo->stop_pending)
 		return -EBUSY;
 
+	if (fifo->is_removing)
+		return -ENODEV;
+
 	if (__fifo_is_running(fifo))
 		return -EALREADY;
 
@@ -1545,6 +1548,9 @@ static int nib310rio_fifo_start(struct nib310rio_fifo *fifo)
 static int __fifo_stop(struct nib310rio_fifo *fifo)
 {
 	int err;
+
+	if (fifo->is_removing)
+		return -ENODEV;
 
 	if (!__fifo_has_buffer(fifo))
 		return -ENOTCONN;
@@ -1891,7 +1897,9 @@ static int nib310rio_fifo_ioctl_set_buf(struct nib310rio_fifo *fifo,
 	if (err)
 		return err;
 
-	if (fifo->is_stopping || fifo->stop_pending)
+	if (fifo->is_removing)
+		err = -ENODEV;
+	else if (fifo->is_stopping || fifo->stop_pending)
 		err = -EBUSY;
 	else if (buf_info.fd)
 		err = __fifo_attach_buf(fifo, buf_info.fd);
@@ -1948,6 +1956,11 @@ static int nib310rio_fifo_ioctl_get_available(struct nib310rio_fifo *fifo,
 	err = mutex_lock_interruptible(&fifo->lock);
 	if (err)
 		return err;
+
+	if (fifo->is_removing) {
+		mutex_unlock(&fifo->lock);
+		return -ENODEV;
+	}
 
 	if (fifo->is_stopping || fifo->stop_pending) {
 		mutex_unlock(&fifo->lock);
@@ -2176,15 +2189,20 @@ static void __fifo_force_teardown(struct nib310rio_fifo *fifo)
 
 	/* Observed by a concurrent flush wait once it reacquires the lock. */
 	fifo->is_removing = true;
+	fifo->is_stopping = false;
+	fifo->stop_pending = false;
 
 	if (__fifo_is_running(fifo)) {
 		writel(0, fifo->regs + LVFPGA_DMA_CR);
-		inch_dma_stop(&fifo->dma);
+		err = inch_dma_stop(&fifo->dma);
+		if (err) {
+			dev_err(&fifo->dev,
+				"failed to stop DMA, skipping dma_buf detach: %d\n",
+				err);
+			return;
+		}
 		fifo->is_running = false;
 	}
-
-	fifo->is_stopping = false;
-	fifo->stop_pending = false;
 
 	if (fifo->dma_buf) {
 		err = __fifo_detach_buf(fifo);
