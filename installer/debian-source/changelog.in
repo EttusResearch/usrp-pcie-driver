@@ -1,0 +1,8 @@
+nib310rio (@VERSION@-0ubuntu1~@RELEASE@1) @RELEASE@; urgency=low
+
+  * Initial USRP B310 Launchpad PPA package.
+  * nib310rio-dkms: install kernel driver source and udev rule via DKMS.
+  * nib310rio-dev: install userspace development header for USRP B310.
+    support.
+
+ -- @MAINTAINER@  @CHANGELOG_DATE@

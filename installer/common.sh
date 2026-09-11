@@ -71,8 +71,8 @@ write_modules_load_file() {
 copy_udev_rule() {
     local destination="$1"
 
-    mkdir -p "${destination}/etc/udev/rules.d"
-    cp "${RULES_FILE}" "${destination}/etc/udev/rules.d/99-${MODULE_NAME}.rules"
+    mkdir -p "${destination}/usr/lib/udev/rules.d"
+    cp "${RULES_FILE}" "${destination}/usr/lib/udev/rules.d/99-${MODULE_NAME}.rules"
 }
 
 install_dev_header() {

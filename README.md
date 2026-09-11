@@ -38,7 +38,8 @@ separate development header package.
 Installed packages are split by responsibility:
 
 - `nib310rio-dkms`: Places driver source under `/usr/src/nib310rio-<version>/`
-  and manages DKMS module build/install.
+  and manages DKMS module build/install. Packaged udev rules are installed
+  under `/usr/lib/udev/rules.d/`.
 - `nib310rio-dev`: Installs userspace header
   `/usr/include/nib310rio/nib310rio.h`.
 
@@ -51,6 +52,10 @@ Operational scripts for direct system installation and local development:
 - `install_kernel.sh`: Install/uninstall the built module on a host
 - `install_udev_rules.sh`: Install/uninstall udev rules
 - `99-nib310rio.rules`: udev permissions for device nodes
+
+The direct helper installs the local udev override under
+`/etc/udev/rules.d/`; Debian and RPM packages install the package-owned rule
+under `/usr/lib/udev/rules.d/`.
 
 ## Prerequisites
 

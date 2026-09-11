@@ -74,7 +74,7 @@ fi
 
 %files
 /usr/src/@MODULE_NAME@-@VERSION@
-/etc/udev/rules.d/99-@MODULE_NAME@.rules
+/usr/lib/udev/rules.d/99-@MODULE_NAME@.rules
 /etc/modules-load.d/@MODULE_NAME@.conf
 
 %changelog

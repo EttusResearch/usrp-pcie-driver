@@ -49,12 +49,24 @@ used on both `arm64` and `x86_64` systems.
 ## Layout
 
 - `build-deb.sh`: Builds a `.deb` package without needing root.
+- `build-deb-source-packages.sh`: Builds Debian source packages for Launchpad.
+- `test-deb-source-packages.sh`: Builds and validates `.deb` files from source
+  packages without installing them.
 - `build-rpm.sh`: Renders an RPM source payload and builds an RPM when
   `rpmbuild` is available.
 - `common.sh`: Shared helper functions.
 - `dkms.conf.in`: DKMS template rendered into the package.
 - `debian/`: Debian package metadata templates.
+- `debian-source/`: Debian source package metadata for `dpkg-buildpackage`,
+  used by `build-deb-source-packages.sh`. `changelog.in` is the tracked,
+  cumulative changelog template (`@VERSION@`, `@RELEASE@`, `@MAINTAINER@`,
+  and `@CHANGELOG_DATE@` are substituted per release at build time), mirroring
+  how `uhddev/host/cmake/debian/changelog` is maintained for UHD.
 - `rpm/`: RPM spec template.
+
+Both Debian and RPM packages install the package-owned udev rule under
+`/usr/lib/udev/rules.d/`. The standalone helper in `scripts/` uses
+`/etc/udev/rules.d/` for a local administrator-managed override.
 
 ## Usage
 
@@ -78,6 +90,51 @@ Override the package version when needed:
 VERSION=0.2.0 ./build-deb.sh
 VERSION=0.2.0 ./build-rpm.sh
 ```
+
+Build source packages for the Ubuntu releases supported by the PPA:
+
+```sh
+cd installer
+VERSION=0.2.0 ./build-deb-source-packages.sh
+```
+
+The script writes the `.orig.tar.xz`, `.dsc`, `.debian.tar.*`, and signed
+`_source.changes` files to `installer/out/source`. Review the generated
+`_source.changes` files before uploading them with `dput`.
+
+The upload step is opt-in. Build and upload signed source packages to the
+default UHD PPA, with a confirmation prompt:
+
+```sh
+VERSION=0.2.0 UPLOAD=1 ./build-deb-source-packages.sh
+```
+
+The destination is fixed to `ppa:ettusresearch/uhd`, matching the UHD upload
+script. Set `FORCE_YES=1` only for controlled automation. Uploading requires a
+clean checkout, signed source packages, a configured GPG key, and `dput`.
+
+For local testing before committing the packaging changes, the repository
+cleanliness check and GPG signing can be bypassed explicitly:
+
+```sh
+ALLOW_DIRTY=1 UNSIGNED=1 VERSION=0.2.0 ./build-deb-source-packages.sh
+```
+
+Do not use those overrides for an upload. Launchpad requires a clean source
+tree and signed source-package metadata.
+
+Build and test binary packages from the generated source packages without
+installing them:
+
+```sh
+RELEASES=jammy ./test-deb-source-packages.sh
+```
+
+The tested `.deb` files are copied to `installer/out/test-debs`. The test
+checks package metadata, expected files, and maintainer-script syntax. If
+`lintian` is installed, it also runs Lintian and reports warnings without
+failing the test. Set `KEEP_BUILD_DIRS=1` to retain the temporary extracted
+source trees for debugging.
 
 Install package examples:
 
@@ -118,7 +175,13 @@ Use this procedure to publish release assets for both `nib310rio-dkms` and
 ### 1. Prepare release commit
 
 1. Ensure package content and docs are complete.
-2. Ensure local package builds pass:
+2. Add a new entry to `installer/debian-source/changelog.in` describing what
+   changed in this release (keep the `@VERSION@`, `@RELEASE@`,
+   `@MAINTAINER@`, and `@CHANGELOG_DATE@` placeholders in the new entry's
+   header/footer lines; only the bullet list is release-specific text).
+   This keeps a real, reviewable package history, the same way UHD maintains
+   `host/cmake/debian/changelog`.
+3. Ensure local package builds pass:
 
 ```sh
 cd installer

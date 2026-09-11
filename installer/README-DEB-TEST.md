@@ -227,7 +227,7 @@ Expected output:
 
 ```bash
 lsmod | grep nib310rio || sudo modprobe nib310rio
-test -f /etc/udev/rules.d/99-nib310rio.rules && echo "udev rule present"
+test -f /usr/lib/udev/rules.d/99-nib310rio.rules && echo "udev rule present"
 test -f /etc/modules-load.d/nib310rio.conf && echo "autoload config present"
 test -f /usr/include/nib310rio/nib310rio.h && echo "dev header present"
 ```

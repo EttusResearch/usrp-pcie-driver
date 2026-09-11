@@ -5,7 +5,7 @@ PACKAGE_VERSION="@VERSION@"
 MODULE_NAME="@MODULE_NAME@"
 
 case "$1" in
-    remove|purge)
+    remove|purge|upgrade)
         modprobe -r "$MODULE_NAME" >/dev/null 2>&1 || true
 
         if command -v dkms >/dev/null 2>&1; then

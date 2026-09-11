@@ -1,0 +1,39 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE = 1
+
+UPSTREAM_VERSION := $(shell dpkg-parsechangelog -S Version | sed 's/-.*//')
+
+%:
+	dh $@
+
+override_dh_auto_install:
+	install -d debian/nib310rio-dkms/usr/src/nib310rio-$(UPSTREAM_VERSION)/kernel
+	install -m 0644 kernel/*.c kernel/*.h kernel/Makefile \
+		debian/nib310rio-dkms/usr/src/nib310rio-$(UPSTREAM_VERSION)/kernel/
+	if test -f kernel/Kbuild; then \
+		install -m 0644 kernel/Kbuild \
+			debian/nib310rio-dkms/usr/src/nib310rio-$(UPSTREAM_VERSION)/kernel/; \
+	fi
+	sed -e 's|@MODULE_NAME@|nib310rio|g' \
+		-e 's|@VERSION@|$(UPSTREAM_VERSION)|g' \
+		installer/dkms.conf.in > \
+		debian/nib310rio-dkms/usr/src/nib310rio-$(UPSTREAM_VERSION)/dkms.conf
+	install -d debian/nib310rio-dkms/usr/lib/udev/rules.d
+	install -m 0644 scripts/99-nib310rio.rules \
+		debian/nib310rio-dkms/usr/lib/udev/rules.d/99-nib310rio.rules
+	install -d debian/nib310rio-dkms/etc/modules-load.d
+	printf '%s\n' nib310rio > debian/nib310rio-dkms/etc/modules-load.d/nib310rio.conf
+	sed -e 's|@MODULE_NAME@|nib310rio|g' \
+		-e 's|@VERSION@|$(UPSTREAM_VERSION)|g' \
+		installer/debian/postinst.in > debian/nib310rio-dkms.postinst
+	sed -e 's|@MODULE_NAME@|nib310rio|g' \
+		-e 's|@VERSION@|$(UPSTREAM_VERSION)|g' \
+		installer/debian/prerm.in > debian/nib310rio-dkms.prerm
+	chmod 0755 debian/nib310rio-dkms.postinst debian/nib310rio-dkms.prerm
+	install -d debian/nib310rio-dev/usr/include/nib310rio
+	install -m 0644 kernel/nib310rio.h \
+		debian/nib310rio-dev/usr/include/nib310rio/nib310rio.h
+	sed 's|@MODULE_NAME@|nib310rio|g' installer/debian/postinst-dev.in > \
+		debian/nib310rio-dev.postinst
+	chmod 0755 debian/nib310rio-dev.postinst

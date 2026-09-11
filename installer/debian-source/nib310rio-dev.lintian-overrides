@@ -1,0 +1,2 @@
+# The postinst intentionally reports where the development header was installed.
+nib310rio-dev: maintainer-script-empty

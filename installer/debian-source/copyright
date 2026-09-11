@@ -1,0 +1,32 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: nib310rio
+Source: https://github.com/EttusResearch/usrp-pcie-driver
+Copyright: Copyright 2026 Ettus Research, a National Instruments Brand
+License: GPL-2
+
+Files: *
+Copyright: Copyright 2026 Ettus Research, a National Instruments Brand
+License: GPL-2
+
+Files: kernel/nib310rio.h
+Copyright: Copyright 2026 Ettus Research, a National Instruments Brand
+License: GPL-2-or-later-Linux-syscall-note
+
+License: GPL-2
+ This package is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License version 2 as
+ published by the Free Software Foundation.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in `/usr/share/common-licenses/GPL-2`.
+
+License: GPL-2-or-later-Linux-syscall-note
+ This package is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License version 2 as
+ published by the Free Software Foundation, or (at your option) any
+ later version.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 2 can be found in `/usr/share/common-licenses/GPL-2`.
+ .
+ In addition, the Linux syscall exception applies.

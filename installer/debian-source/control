@@ -1,0 +1,22 @@
+Source: nib310rio
+Section: misc
+Priority: optional
+Maintainer: Ettus Research <uhd.maintainer@emerson.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.0
+Rules-Requires-Root: no
+Homepage: https://www.ettus.com/
+
+Package: nib310rio-dkms
+Architecture: all
+Depends: ${misc:Depends}, dkms, kmod, udev, gcc, make
+Description: DKMS source package for the nib310rio kernel driver
+ This package installs the nib310rio kernel driver source under /usr/src and
+ builds the driver for the running kernel via DKMS during package install.
+
+Package: nib310rio-dev
+Architecture: all
+Depends: ${misc:Depends}
+Description: Development header package for nib310rio userspace builds
+ This package installs the nib310rio userspace header at
+ /usr/include/nib310rio/nib310rio.h.
