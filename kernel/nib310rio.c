@@ -283,7 +283,7 @@ struct nib310rio_irq_ctx {
  *
  * @num_elements:	    number of elements in whole buffer
  * @elements_granted:	elemented granted to hw
- * @elements_txed:	    elements txed by hw
+ * @elements_txed:	    elements txed by hw, as of the last read of the hardware count (see __fifo_cache_transferred)
  * @elements_acquired:	elements acquired by host
  *
  * @direction:		direction of the transfer
@@ -1283,11 +1283,24 @@ static uint64_t __fifo_elements_to_bytes(struct nib310rio_fifo *fifo,
 	return byte_cnt;
 }
 
+/*
+ * Remember the transferred byte count read from the hardware. Reading the
+ * register is a non-posted PCIe read, which stalls the CPU for microseconds, so
+ * the acquire path works from this cached value and only reads the register when
+ * the cached value is not enough.
+ */
+static void __fifo_cache_transferred(struct nib310rio_fifo *fifo,
+				     uint64_t transferred)
+{
+	fifo->elements_txed = transferred >> fifo->log2_element_size;
+}
+
 static int nib310rio_fifo_wait_poll(struct nib310rio_fifo *fifo, uint64_t cnt,
 				    uint32_t timeout_ms)
 {
 	uint64_t byte_cnt, transferred;
 	u64 timeout_us;
+	int err;
 
 	byte_cnt = __fifo_elements_to_bytes(fifo, cnt);
 
@@ -1298,15 +1311,19 @@ static int nib310rio_fifo_wait_poll(struct nib310rio_fifo *fifo, uint64_t cnt,
 	 */
 	if (timeout_ms == 0) {
 		transferred = inch_dma_bytes_transferred(&fifo->dma);
+		__fifo_cache_transferred(fifo, transferred);
 		return (transferred >= byte_cnt) ? 0 : -ETIMEDOUT;
 	}
 
 	/* 0xFFFFFFFF is our infinite-timeout sentinel; map it to timeout_us == 0. */
 	timeout_us = (timeout_ms == 0xFFFFFFFFU) ? 0 : (u64)timeout_ms * 1000;
 
-	return readx_poll_timeout(inch_dma_bytes_transferred, &fifo->dma,
-				  transferred, (transferred >= byte_cnt), 50,
-				  timeout_us);
+	err = readx_poll_timeout(inch_dma_bytes_transferred, &fifo->dma,
+				 transferred, (transferred >= byte_cnt), 50,
+				 timeout_us);
+	__fifo_cache_transferred(fifo, transferred);
+
+	return err;
 }
 
 static int nib310rio_fifo_wait_interrupt(struct nib310rio_fifo *fifo,
@@ -1398,16 +1415,34 @@ static int nib310rio_fifo_acquire_elements(struct nib310rio_fifo *fifo,
 		goto out;
 	}
 
-	*available = __fifo_get_elements_available(fifo, true);
+	/*
+	 * Work from the cached transferred count first. It never overestimates
+	 * what is available (the hardware count only grows), so a stale value
+	 * only costs a refresh, which the wait function does as part of waiting.
+	 * A request for zero elements only reports the availability, so read the
+	 * hardware count for it.
+	 */
+	*available = __fifo_get_elements_available(fifo, cnt == 0);
 	if (cnt > *available) {
 		// Return immediately if the timeout is zero for the control FIFO, as waiting for elements can end up taking over a millisecond.
 		// Not doing this for the data FIFOs as that resulted in errors stating "Dropping Packet with no receiver". It is more
 		// important for the control FIFO since that is constantly calling to see if any packets are available, and so it will often
 		// be called in a situation where there is no packet to receive and will timeout, so we want the timeout to be thrown immediately.
+		// The count above may be stale (cached), so read the hardware count once before giving up.
 		if (timeout_ms == 0 && fifo->channel == 0) {
-			err = -ETIMEDOUT;
+			*available = __fifo_get_elements_available(fifo, true);
+			if (cnt > *available)
+				err = -ETIMEDOUT;
 		} else {
 			err = fifo->wait_for_elements(fifo, cnt, timeout_ms);
+			/*
+			 * Only the polling wait stores the count it reads. After
+			 * the other strategies, refresh it, also when the wait
+			 * timed out, so the availability reported to user mode
+			 * includes what arrived while waiting.
+			 */
+			if (fifo->wait_for_elements != nib310rio_fifo_wait_poll)
+				__fifo_get_elements_available(fifo, true);
 		}
 		if (err)
 			goto out;
@@ -1417,7 +1452,7 @@ static int nib310rio_fifo_acquire_elements(struct nib310rio_fifo *fifo,
 
 	err = dma_buf_begin_cpu_access(fifo->dma_buf, fifo->direction);
 out:
-	*available = __fifo_get_elements_available(fifo, true);
+	*available = __fifo_get_elements_available(fifo, false);
 
 	if (err == -ETIMEDOUT && fifo->abort)
 		err = -EPERM;
